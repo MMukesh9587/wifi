@@ -1,12 +1,16 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import type { Device } from "@/types";
-import { type Transfer } from "@/types";
+import { useState, useEffect } from "react";
+import type { Device, Transfer } from "@/types";
 import Header from "@/components/wifi-share/Header";
 import DeviceList from "@/components/wifi-share/DeviceList";
 import TransferList from "@/components/wifi-share/TransferList";
 import SendFileDialog from "@/components/wifi-share/SendFileDialog";
+import { useFirebase, useMemoFirebase } from "@/firebase";
+import { initiateAnonymousSignIn } from "@/firebase/non-blocking-login";
+import { setDocumentNonBlocking } from "@/firebase/non-blocking-updates";
+import { useCollection } from "@/firebase/firestore/use-collection";
+import { collection, doc, serverTimestamp, where } from "firebase/firestore";
 
 function formatFileSize(bytes: number, decimalPoint?: number) {
   if (bytes === 0) return "0 Bytes";
@@ -19,72 +23,85 @@ function formatFileSize(bytes: number, decimalPoint?: number) {
 
 
 export default function Home() {
-  const [localDeviceId, setLocalDeviceId] = useState<string | null>(null);
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [transfers, setTransfers] = useState<Transfer[]>([]);
-  const [isClient, setIsClient] = useState(false);
+  const { auth, firestore, user, isUserLoading } = useFirebase();
   const [sendingToDevice, setSendingToDevice] = useState<Device | null>(null);
   const [pairingCode, setPairingCode] = useState<string>('');
 
+  // Sign in the user anonymously
   useEffect(() => {
-    setIsClient(true);
-    const newLocalDeviceId = `device-${Math.random().toString(36).substring(2, 9)}`;
-    setLocalDeviceId(newLocalDeviceId);
-    
-    // Generate a 4-digit pairing code
-    const code = Math.floor(1000 + Math.random() * 9000).toString();
-    setPairingCode(code);
-
-    // In a real implementation with a signaling server,
-    // you would register this device with its pairing code.
-    const selfDevice: Device = { id: newLocalDeviceId, name: 'My Device', type: 'laptop', status: 'online' };
-    setDevices([selfDevice]);
-    
-  }, []);
+    if (isUserLoading || user) return;
+    initiateAnonymousSignIn(auth);
+  }, [isUserLoading, user, auth]);
   
+  // Set pairing code once we have a user
+  useEffect(() => {
+    if (user) {
+      const code = user.uid.slice(-4).toUpperCase();
+      setPairingCode(code);
+    }
+  }, [user]);
+
+  // Set up device document
+  useEffect(() => {
+    if (!user || !firestore) return;
+    const deviceRef = doc(firestore, "devices", user.uid);
+    const deviceData = {
+      name: "My Device",
+      type: "laptop",
+      status: "online",
+      lastSeen: serverTimestamp(),
+      pairingCode: user.uid.slice(-4).toUpperCase(),
+    };
+    setDocumentNonBlocking(deviceRef, deviceData, { merge: true });
+  }, [user, firestore]);
+  
+  // Queries for devices and transfers
+  const devicesQuery = useMemoFirebase(() => {
+    if (!firestore) return null;
+    return collection(firestore, "devices");
+  }, [firestore]);
+
+  const transfersQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return collection(firestore, "file_transfers");
+  }, [firestore, user]);
+  
+  const { data: devices } = useCollection<Device>(devicesQuery);
+  const { data: transfers } = useCollection<Transfer>(transfersQuery);
+
   const handleStartSendFile = (device: Device) => {
     setSendingToDevice(device);
   };
 
   const handleSendFile = async (file: File, recipient: Device) => {
-    if (!localDeviceId) return;
+    if (!user) return;
 
-    const newTransfer: Transfer = {
-      id: `transfer-${Date.now()}`,
+    const newTransfer: Omit<Transfer, 'id'> = {
       filename: file.name,
       fileSize: formatFileSize(file.size),
       fileType: file.type,
       progress: 0,
-      senderDeviceId: localDeviceId,
+      senderDeviceId: user.uid,
       receiverDeviceId: recipient.id,
-      participants: [localDeviceId, recipient.id],
+      participants: [user.uid, recipient.id],
       status: 'queued',
       startTime: new Date(),
-      direction: 'outgoing',
-      peer: recipient,
     };
     
-    // Add to state and simulate progress
-    setTransfers(prev => [newTransfer, ...prev]);
-
-    setTimeout(() => {
-        setTransfers(prev => prev.map(t => t.id === newTransfer.id ? {...t, status: 'transferring', progress: 50} : t));
-    }, 1000);
-     setTimeout(() => {
-        setTransfers(prev => prev.map(t => t.id === newTransfer.id ? {...t, status: 'completed', progress: 100} : t));
-    }, 3000);
-
+    // In a real implementation this would upload the file
+    // and create the firestore document.
+    console.log("Sending file:", newTransfer);
 
     setSendingToDevice(null);
   };
 
-  const otherDevices = useMemo(() => devices?.filter(d => d.id !== localDeviceId && d.status === 'online') || [], [devices, localDeviceId]);
+  const otherDevices = useMemoFirebase(() => devices?.filter(d => d.id !== user?.uid && d.status === 'online') || [], [devices, user]);
   
-  const sentTransfers = useMemo(() => transfers.filter(t => t.direction === 'outgoing'), [transfers]);
-  const receivedTransfers = useMemo(() => transfers.filter(t => t.direction === 'incoming'), [transfers]);
+  const sentTransfers = useMemoFirebase(() => transfers?.filter(t => t.senderDeviceId === user?.uid).map(t => ({...t, direction: 'outgoing' as const, peer: devices?.find(d => d.id === t.receiverDeviceId)})) || [], [transfers, user, devices]);
+  const receivedTransfers = useMemoFirebase(() => transfers?.filter(t => t.receiverDeviceId === user?.uid).map(t => ({...t, direction: 'incoming' as const, peer: devices?.find(d => d.id === t.senderDeviceId)})) || [], [transfers, user, devices]);
 
-  if (!isClient) {
-    return <div className="flex justify-center items-center min-h-screen">Loading...</div>;
+  if (isUserLoading || !user) {
+    return <div className="flex justify-center items-center min-h-screen">Connecting...</div>;
   }
   
   return (
@@ -92,7 +109,7 @@ export default function Home() {
       <Header pairingCode={pairingCode} />
       <main className="flex-1 container mx-auto p-4 md:p-8">
         <div className="grid gap-8">
-          <DeviceList devices={devices} selfDeviceId={localDeviceId} onSendFile={handleStartSendFile} />
+          <DeviceList devices={devices || []} selfDeviceId={user.uid} onSendFile={handleStartSendFile} />
           <TransferList sent={sentTransfers} received={receivedTransfers} />
         </div>
       </main>

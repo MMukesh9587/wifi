@@ -1,9 +1,12 @@
+import { Timestamp } from "firebase/firestore";
+
 export interface Device {
   id: string;
   name: string;
   type: 'laptop' | 'smartphone';
   status: 'online' | 'offline';
-  lastSeen?: Date;
+  lastSeen: Timestamp;
+  pairingCode: string;
 }
 
 export type TransferStatus = 'queued' | 'transferring' | 'completed' | 'failed';

@@ -1,7 +1,7 @@
 import type { Device } from "@/types";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Laptop, Smartphone, Plus } from "lucide-react";
+import { Laptop, Smartphone, Plus, Send } from "lucide-react";
 
 type DeviceListProps = {
   devices: Device[];
@@ -42,8 +42,12 @@ export default function DeviceList({ devices, selfDeviceId, onSendFile }: Device
                 <DeviceIcon type={device.type} />
                 <div>
                   <p className="font-medium">{device.name}</p>
+                  <p className="text-xs text-muted-foreground">Code: {device.pairingCode}</p>
                 </div>
               </div>
+              <Button size="icon" variant="ghost" onClick={() => onSendFile(device)}>
+                <Send className="h-5 w-5" />
+              </Button>
             </CardContent>
           </Card>
         ))}

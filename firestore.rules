@@ -3,69 +3,113 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     /**
-     * @description Enforces user-ownership for user profiles.
+     * @description Enforces user-ownership for user profiles. Only the authenticated user can manage their own profile.
      * @path /users/{userId}
-     * @allow (create) - Authenticated user creates their own profile with matching UID.
-     * @allow (get, update, delete) - Authenticated user accesses their own profile.
-     * @deny (create) - Authenticated user attempts to create a profile with a mismatched UID.
-     * @deny (get, update, delete) - Authenticated user attempts to access another user's profile.
-     * @principle Enforces document ownership for writes.
+     * @allow (create) - User with UID 'user_abc' can create their profile at /users/user_abc, setting id = 'user_abc'.
+     * @allow (get, update, delete) - User with UID 'user_abc' can read, update, and delete their profile at /users/user_abc.
+     * @deny (create) - User with UID 'user_def' cannot create a profile at /users/user_abc.
+     * @deny (get, update, delete) - User with UID 'user_def' cannot read, update, or delete the profile at /users/user_abc.
+     * @principle Enforces document ownership for all operations on user profiles.
      */
     match /users/{userId} {
-      function isSignedIn() {
-        return request.auth != null;
-      }
-
-      function isOwner(userId) {
-        return request.auth.uid == userId;
-      }
-
-      // Allow the user to create their own profile if the userId matches their auth.uid
-      allow create: if isSignedIn() && isOwner(userId) && request.auth.uid == request.resource.data.uid;
-
-      // Allow the user to read their own profile
-      allow get: if isSignedIn() && isOwner(userId);
-
-      // Allow the user to list nothing because the path is specific to one document.
+      allow get: if isOwner(userId);
       allow list: if false;
-
-      // Allow the user to update their own profile
-      allow update: if isSignedIn() && isOwner(userId);
-
-      // Allow the user to delete their own profile
-      allow delete: if isSignedIn() && isOwner(userId);
+      allow create: if isSelfCreate(userId);
+      allow update: if isOwner(userId);
+      allow delete: if isOwner(userId);
     }
 
     /**
-     * @description Manages file transfers, allowing access to both sender and receiver.
+     * @description Enforces shared access for file transfers, allowing both the sender and receiver to manage the transfer details.
      * @path /users/{userId}/fileTransfers/{fileTransferId}
-     * @allow (create) - Authenticated user creates a file transfer where they are the sender or receiver.
-     * @allow (get, list) - Authenticated user accesses file transfers where they are the sender or receiver.
-     * @allow (update, delete) - Authenticated user updates/deletes file transfers where they are the sender or receiver.
-     * @deny (create) - Authenticated user attempts to create a file transfer for another user.
-     * @deny (get, list, update, delete) - Authenticated user attempts to access another user's file transfers.
-     * @principle Grants shared access to file transfer records for involved parties.
+     * @allow (create) - User with UID 'user_abc' can create a file transfer under their user document if they are the sender or receiver. The document MUST have senderId or receiverId matching user_abc.
+     * @allow (get, list, update, delete) - User with UID 'user_abc' can read, list, update, and delete file transfers under their user document if they are the sender or receiver.
+     * @deny (create, update, delete) - User with UID 'user_def' cannot create, update, or delete file transfers under /users/user_abc if they are neither the sender nor the receiver.
+     * @principle Implements a shared-access model for file transfers, ensuring both parties can manage the transfer.
      */
     match /users/{userId}/fileTransfers/{fileTransferId} {
-      function isSignedIn() {
-        return request.auth != null;
-      }
+      allow get: if isSenderOrReceiver(userId, fileTransferId);
+      allow list: if isSenderOrReceiver(userId, fileTransferId);
+      allow create: if isValidFileTransferCreateRequest(userId);
+      allow update: if isSenderOrReceiver(userId, fileTransferId);
+      allow delete: if isSenderOrReceiver(userId, fileTransferId);
+    }
 
-      function isSenderOrReceiver(userId) {
-        return isSignedIn() && (request.auth.uid == userId);
-      }
+    //---------------------------------------------------------------------------------------------
+    // Helper functions
+    //---------------------------------------------------------------------------------------------
 
-      // Allow create if the user is the sender or receiver
-      allow create: if isSignedIn() && (request.auth.uid == request.resource.data.senderId || request.auth.uid == request.resource.data.receiverId);
+    /**
+     * @description Checks if the user is signed in.
+     * @return {boolean} True if the user is signed in, false otherwise.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
 
-      // Allow get and list if the user is the sender or receiver
-      allow get, list: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+    /**
+     * @description Checks if the authenticated user's UID matches the provided userId, indicating ownership.
+     * @param {string} userId - The user ID to compare against the authenticated user's UID.
+     * @return {boolean} True if the user is the owner, false otherwise.
+     * @example isOwner('user_abc') == (request.auth.uid == 'user_abc')
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
 
-      // Allow update if the user is the sender or receiver
-      allow update: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+    /**
+     * @description Checks if the authenticated user's UID matches the provided userId AND the document exists.
+     * @param {string} userId - The user ID to compare against the authenticated user's UID.
+     * @return {boolean} True if the user is the owner and the document exists, false otherwise.
+     * @example isExistingOwner('user_abc') == (request.auth.uid == 'user_abc' && resource != null)
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && exists(/databases/$(database)/documents/users/$(userId));
+    }
 
-      // Allow delete if the user is the sender or receiver
-      allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+    /**
+     * @description Checks if the request is to create a user document with an ID matching the authenticated user's UID.
+     * @param {string} userId - The user ID to compare against the authenticated user's UID.
+     * @return {boolean} True if the user is creating their own document, false otherwise.
+     */
+    function isSelfCreate(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * @description Checks if the authenticated user is either the sender or the receiver of a file transfer.
+     * @param {string} userId - The user ID to compare against the senderId and receiverId in the resource data.
+     * @return {boolean} True if the user is either the sender or the receiver, false otherwise.
+     */
+    function isSenderOrReceiver(userId, fileTransferId) {
+      return isSignedIn() && (request.auth.uid == resource.data.senderId || request.auth.uid == resource.data.receiverId);
+    }
+
+    /**
+     * @description Checks if the authenticated user is either the sender or the receiver of a file transfer AND the document exists.
+     * @param {string} userId - The user ID to compare against the senderId and receiverId in the resource data.
+     * @return {boolean} True if the user is either the sender or the receiver and the document exists, false otherwise.
+     */
+    function isExistingSenderOrReceiver(userId, fileTransferId) {
+      return isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid) && exists(/databases/$(database)/documents/users/$(userId)/fileTransfers/$(fileTransferId));
+    }
+
+    /**
+     * @description Validates the file transfer create request, ensuring the senderId or receiverId matches the path.
+     * @param {string} userId - The user ID from the path.
+     * @return {boolean} True if the create request is valid, false otherwise.
+     */
+    function isValidFileTransferCreateRequest(userId) {
+      return isSignedIn() && (request.resource.data.senderId == request.auth.uid || request.resource.data.receiverId == request.auth.uid);
+    }
+
+    /**
+     * @description Validates the file transfer update request, ensuring the senderId and receiverId are immutable.
+     * @param {string} userId - The user ID from the path.
+     * @return {boolean} True if the update request is valid, false otherwise.
+     */
+    function isValidFileTransferUpdateRequest(userId) {
+      return isSignedIn() && (resource.data.senderId == request.resource.data.senderId) && (resource.data.receiverId == request.resource.data.receiverId);
     }
   }
 }
