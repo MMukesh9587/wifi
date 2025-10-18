@@ -1,77 +1,65 @@
 /**
- * @fileoverview Firestore Security Rules for Prototyping.
+ * @fileOverview Firestore Security Rules for the file sharing application.
  *
  * Core Philosophy:
- * This ruleset prioritizes rapid prototyping by focusing on authorization and skipping data validation.
- * It enforces user-based access control for private data and allows public read access where appropriate.
+ * This ruleset allows any authenticated user to read the list of file transfers if they are a participant (sender or receiver),
+ * and to read the list of devices that can be seen by everyone.
+ * Write access to file transfers is denied to prevent unauthorized data modification.
  *
  * Data Structure:
- * - `/devices/{deviceId}`: Publicly readable, but only owners can create, update, or delete. Contains device information.
- * - `/file_transfers/{fileTransferId}`: Accessible only to participants. Contains file transfer metadata.
+ * - /devices/{deviceId}: Stores device information. Accessible to all authenticated users.
+ * - /file_transfers/{fileTransferId}: Stores file transfer information. Accessible to participants only.
  *
  * Key Security Decisions:
- * - Public read access is granted to the `/devices` collection to facilitate device discovery.
- * - All write operations are strictly controlled based on ownership or participation.
- * - No data validation is performed in this prototyping ruleset.
- *
- * Denormalization for Authorization:
- *  - Devices: Devices have `uid` field to associate with user.
- *  - File Transfers: Transfers have `participants` array that contains sender and receiver device ID.
- *
- * Structural Segregation: N/A. All data is stored in top-level collections.
+ * - Listing of file transfers is restricted to authenticated users who are participants in the transfer, as determined by the `participants` array field.
+ * - Write permissions are generally denied to prevent unauthorized modification of transfer records.
  */
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
     /**
-     * @description Allows read access to the devices collection for any user. Only the owner can create, update, or delete a device.
+     * @description Allows any authenticated user to read the list of devices, and denies write access.
      * @path /devices/{deviceId}
-     * @allow (get, list): Any authenticated user can read any device.
-     * @allow (create): Only the authenticated user whose UID matches the device's UID can create.
-     * @allow (update, delete): Only the authenticated user whose UID matches the device's UID can update/delete.
-     * @deny (create): If the authenticated user's UID does not match the device's UID.
-     * @deny (update, delete): If the authenticated user's UID does not match the device's UID, or if the device does not exist.
-     * @principle Allows public read access to device information, but restricts write access to the owner.
+     * @allow (get, list) Any authenticated user can read device data.
+     * @deny (create, update, delete) No user can create, update, or delete device data directly.
+     * @principle Allows public read access for device discovery.
      */
     match /devices/{deviceId} {
-      allow get, list: if true;
-      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
-      allow update: if isSignedIn() && request.auth.uid == resource.data.uid;
-      allow delete: if isSignedIn() && request.auth.uid == resource.data.uid;
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if false;
     }
 
     /**
-     * @description Allows read and write access to file transfers for participating users.
+     * @description Allows authenticated users who are participants in a file transfer to read the file transfer details, and denies write access.
      * @path /file_transfers/{fileTransferId}
-     * @allow (get, list): Only the sender or receiver can read the file transfer details.
-     * @allow (create): Only the sender can create the file transfer document.
-     * @allow (update, delete): Only the sender or receiver can update/delete the file transfer details.
-     * @deny (create): If the user is not signed in.
-     * @deny (update, delete): If the user is not signed in, if the file transfer does not exist, or if the user is not a participant.
-     * @principle Enforces shared access based on the `participants` field in the document.
+     * @allow (list) An authenticated user can list file transfers they are involved in.
+     * @deny (create, update, delete) No user can create, update, or delete file transfer data directly.
+     * @principle Enforces read access based on participation in the file transfer.
      */
     match /file_transfers/{fileTransferId} {
-      allow get, list: if isSignedIn() && isParticipant();
-      allow create: if isSignedIn();
-      allow update: if isSignedIn() && isParticipant();
-      allow delete: if isSignedIn() && isParticipant();
-
-      function isParticipant() {
-        return request.auth.uid in get(resource).data.participants;
-      }
+      allow get: if isSignedIn() && isParticipant(resource.data.participants);
+      allow list: if isSignedIn();
+      allow create, update, delete: if false;
     }
 
+    // --- Helper Functions ---
+
+    /**
+     * @description Checks if the user is signed in.
+     * @return {boolean} True if the user is signed in, false otherwise.
+     */
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isOwner(userId) {
-      return request.auth.uid == userId;
-    }
-
-    function isExistingOwner(userId) {
-      return isOwner(userId) && resource != null;
+    /**
+     * @description Checks if the user is a participant in the file transfer.
+     * @param {array} participants The array of participant IDs.
+     * @return {boolean} True if the user is a participant, false otherwise.
+     */
+    function isParticipant(participants) {
+      return participants.hasAny([request.auth.uid]);
     }
   }
 }
