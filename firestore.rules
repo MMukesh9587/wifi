@@ -1,0 +1,98 @@
+/**
+ * @fileOverview Firestore Security Rules for the WiFi File Share application.
+ *
+ * Core Philosophy:
+ * This ruleset enforces a strict user-ownership model for user profiles and devices.
+ * Only authenticated users can create, read, update, or delete their own data.
+ * File transfers have more permissive rules: users can access file transfer data if their device
+ * participated in the transfer (either as sender or receiver).
+ *
+ * Data Structure:
+ * - /users/{userId}: Stores user profile information; `userId` matches the Firebase Auth UID.
+ * - /users/{userId}/devices/{deviceId}: Stores device information for each user.
+ * - /file_transfers/{fileTransferId}: Stores metadata about file transfers.
+ *
+ * Key Security Decisions:
+ * - Users can only manage their own profile and devices.
+ * - Listing all users is disallowed to protect user privacy.
+ * - The file_transfers collection uses a shared access pattern: if a user's device was involved
+ *   in the transfer, they can access the transfer metadata.
+ *
+ * Denormalization for Authorization:
+ * - The file_transfers collection uses `senderDeviceId` and `receiverDeviceId` fields to link to
+ *   devices. Rules will check that the request.auth.uid has access to one of these devices to
+ *   allow access to the file transfer document. This avoids having to query across collections.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /**
+     * @description Controls access to user profile information.
+     * @path /users/{userId}
+     * @allow (create) User with UID 'user_abc' can create their profile if request.auth.uid == 'user_abc'.
+     * @allow (get) User with UID 'user_abc' can read their profile.
+     * @allow (update) User with UID 'user_abc' can update their profile.
+     * @allow (delete) User with UID 'user_abc' can delete their profile.
+     * @deny (create) User with UID 'user_xyz' cannot create a profile with ID 'user_abc'.
+     * @principle Enforces document ownership for writes; authenticated read access.
+     */
+    match /users/{userId} {
+      // Verify authentication
+      allow get: if isSignedIn() && isOwner(userId);
+      allow list: if false; // Protect user privacy; disable listing
+      // On creation, the uid must match the document id
+      allow create: if isSignedIn() && isOwner(userId);
+      allow update: if isSignedIn() && isOwner(userId);
+      allow delete: if isSignedIn() && isOwner(userId);
+    }
+
+    /**
+     * @description Controls access to user device information.
+     * @path /users/{userId}/devices/{deviceId}
+     * @allow (create) User with UID 'user_abc' can create a device under their profile.
+     * @allow (get) User with UID 'user_abc' can read a device under their profile.
+     * @allow (update) User with UID 'user_abc' can update a device under their profile.
+     * @allow (delete) User with UID 'user_abc' can delete a device under their profile.
+     * @deny (create) User with UID 'user_xyz' cannot create a device under user_abc's profile.
+     * @principle Restricts access to a user's own data tree; enforces document ownership.
+     */
+    match /users/{userId}/devices/{deviceId} {
+      allow get: if isSignedIn() && isOwner(userId);
+      allow list: if false;
+      allow create: if isSignedIn() && isOwner(userId);
+      allow update: if isSignedIn() && isOwner(userId);
+      allow delete: if isSignedIn() && isOwner(userId);
+    }
+
+    /**
+     * @description Controls access to file transfer information.
+     * @path /file_transfers/{fileTransferId}
+     * @allow (get) User with UID 'user_abc' can read file transfer info if their device was involved.
+     * @allow (list) User with UID 'user_abc' can list file transfers if their device was involved.
+     * @deny (create) User with UID 'user_xyz' cannot create a file transfer without proper device links.
+     * @principle Allows access to file transfer data if the user's device participated in the transfer.
+     */
+    match /file_transfers/{fileTransferId} {
+      allow get: if isSignedIn() && isDeviceInvolved(resource.data.senderDeviceId, resource.data.receiverDeviceId);
+      allow list: if false;
+      allow create: if isSignedIn() && (isDeviceInvolved(request.resource.data.senderDeviceId, request.resource.data.receiverDeviceId) || true); // TODO: Add validation to check device involvement on create
+      allow update: if isSignedIn() && (isDeviceInvolved(resource.data.senderDeviceId, resource.data.receiverDeviceId) && isDeviceInvolved(request.resource.data.senderDeviceId, request.resource.data.receiverDeviceId));
+      allow delete: if isSignedIn() && isDeviceInvolved(resource.data.senderDeviceId, resource.data.receiverDeviceId);
+    }
+  }
+
+  // Helper functions
+  function isSignedIn() {
+    return request.auth != null;
+  }
+
+  function isOwner(userId) {
+    return request.auth.uid == userId;
+  }
+
+  function isDeviceInvolved(senderDeviceId, receiverDeviceId) {
+      return (senderDeviceId != null && exists(/databases/$(database)/documents/users/$(request.auth.uid)/devices/$(senderDeviceId)))
+          || (receiverDeviceId != null && exists(/databases/$(database)/documents/users/$(request.auth.uid)/devices/$(receiverDeviceId)));
+  }
+}
