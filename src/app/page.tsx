@@ -32,12 +32,12 @@ export default function Home() {
   const { data: devices, isLoading: devicesLoading } = useCollection<Device>(devicesQuery);
 
   const transfersQuery = useMemoFirebase(() => {
-    if (!firestore || !localDeviceId) return null;
+    if (!firestore || !localDeviceId || !user) return null;
     return query(
       collection(firestore, 'file_transfers'),
       where('participants', 'array-contains', localDeviceId)
     );
-  }, [firestore, localDeviceId]);
+  }, [firestore, localDeviceId, user]);
   const { data: transfers, isLoading: transfersLoading } = useCollection<Transfer>(transfersQuery);
 
   const [isClient, setIsClient] = useState(false);
