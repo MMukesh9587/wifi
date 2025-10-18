@@ -1,28 +1,16 @@
 "use client";
 
+import { useState, useEffect, useMemo } from "react";
+import { useAuth, useCollection, useFirebase, useUser, useMemoFirebase } from "@/firebase";
+import { collection, doc, serverTimestamp, setDoc, query, where, onSnapshot } from "firebase/firestore";
+import { signInAnonymously } from 'firebase/auth';
+
 import type { Device, Transfer } from "@/types";
-import { useState, useEffect } from "react";
 import Header from "@/components/wifi-share/Header";
 import DeviceList from "@/components/wifi-share/DeviceList";
 import TransferList from "@/components/wifi-share/TransferList";
 import SendFileDialog from "@/components/wifi-share/SendFileDialog";
-
-const initialDevices: Device[] = [
-  { id: 'device-self', name: 'My Device', type: 'laptop', isSelf: true },
-  { id: 'device-2', name: 'Galaxy Z Fold', type: 'smartphone', isSelf: false },
-  { id: 'device-3', name: 'Pixel 8 Pro', type: 'smartphone', isSelf: false },
-];
-
-const mockIncomingFile: Transfer = {
-  id: `transfer-incoming-${Date.now()}`,
-  fileName: "project-brief.pdf",
-  fileSize: "2.1 MB",
-  fileType: "application/pdf",
-  progress: 0,
-  direction: "incoming",
-  status: "queued",
-  peer: { id: "device-4", name: "Sarah's iPhone", type: "smartphone", isSelf: false },
-};
+import { addDocumentNonBlocking, setDocumentNonBlocking } from "@/firebase/non-blocking-updates";
 
 function formatFileSize(bytes: number, decimalPoint?: number) {
   if (bytes === 0) return "0 Bytes";
@@ -35,71 +23,117 @@ function formatFileSize(bytes: number, decimalPoint?: number) {
 
 
 export default function Home() {
-  const [devices, setDevices] = useState<Device[]>(initialDevices);
-  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const { firestore, auth } = useFirebase();
+  const { user, isUserLoading } = useUser();
+  
+  const [localDeviceId, setLocalDeviceId] = useState<string | null>(null);
+  
+  const devicesQuery = useMemoFirebase(() => firestore ? query(collection(firestore, 'devices')) : null, [firestore]);
+  const { data: devices, isLoading: devicesLoading } = useCollection<Device>(devicesQuery);
+
+  const transfersQuery = useMemoFirebase(() => {
+    if (!firestore || !localDeviceId) return null;
+    return query(
+      collection(firestore, 'file_transfers'),
+      where('participants', 'array-contains', localDeviceId)
+    );
+  }, [firestore, localDeviceId]);
+  const { data: transfers, isLoading: transfersLoading } = useCollection<Transfer>(transfersQuery);
+
   const [isClient, setIsClient] = useState(false);
   const [sendingToDevice, setSendingToDevice] = useState<Device | null>(null);
 
   useEffect(() => {
     setIsClient(true);
-  }, []);
+    const existingDeviceId = localStorage.getItem('deviceId');
+    if (existingDeviceId) {
+      setLocalDeviceId(existingDeviceId);
+    } else {
+      const newDeviceId = doc(collection(firestore, 'devices')).id;
+      localStorage.setItem('deviceId', newDeviceId);
+      setLocalDeviceId(newDeviceId);
+    }
+  }, [firestore]);
 
   useEffect(() => {
-    if (!isClient) return;
+    if (!user && !isUserLoading) {
+      signInAnonymously(auth);
+    }
+  }, [user, isUserLoading, auth]);
 
-    const incomingFileTimer = setTimeout(() => {
-      if (!transfers.some(t => t.direction === 'incoming')) {
-        setTransfers(prev => [{...mockIncomingFile, status: "transferring"}, ...prev]);
-      }
-    }, 8000);
+  useEffect(() => {
+    if (user && localDeviceId) {
+      const deviceRef = doc(firestore, "devices", localDeviceId);
+      const deviceData: Partial<Device> = {
+        // A real app would get this from the user or device OS
+        name: navigator.userAgent.includes("Mobi") ? "Mobile Device" : "Desktop PC",
+        type: navigator.userAgent.includes("Mobi") ? 'smartphone' : 'laptop',
+        uid: user.uid,
+        status: 'online',
+        lastSeen: serverTimestamp() as any,
+      };
+      setDocumentNonBlocking(deviceRef, deviceData, { merge: true });
 
-    const progressInterval = setInterval(() => {
-      setTransfers(currentTransfers => {
-        if (currentTransfers.every(t => t.status !== 'transferring' && t.status !== 'queued')) {
-          return currentTransfers;
-        }
+      const handleVisibilityChange = () => {
+        const newStatus = document.visibilityState === 'visible' ? 'online' : 'offline';
+        setDocumentNonBlocking(deviceRef, { status: newStatus, lastSeen: serverTimestamp() }, { merge: true });
+      };
 
-        return currentTransfers.map(t => {
-          if ((t.status === 'transferring' || t.status === 'queued') && t.progress < 100) {
-            let newProgress = t.status === 'queued' ? 0 : t.progress;
-            newProgress += Math.random() * 20;
-            if (newProgress >= 100) {
-              return { ...t, progress: 100, status: 'completed' };
-            }
-            return { ...t, progress: newProgress, status: 'transferring' };
-          }
-          return t;
-        });
-      });
-    }, 1000);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    return () => {
-      clearTimeout(incomingFileTimer);
-      clearInterval(progressInterval);
-    };
-  }, [isClient, transfers]);
+      return () => {
+        setDocumentNonBlocking(deviceRef, { status: 'offline', lastSeen: serverTimestamp() }, { merge: true });
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      };
+    }
+  }, [user, localDeviceId, firestore]);
   
   const handleStartSendFile = (device: Device) => {
     setSendingToDevice(device);
   };
 
-  const handleSendFile = (file: File, recipient: Device) => {
-    const newTransfer: Transfer = {
-      id: `transfer-outgoing-${Date.now()}`,
-      fileName: file.name,
+  const handleSendFile = async (file: File, recipient: Device) => {
+    if (!localDeviceId) return;
+
+    const newTransfer: Omit<Transfer, 'id'> = {
+      filename: file.name,
       fileSize: formatFileSize(file.size),
       fileType: file.type,
       progress: 0,
-      direction: 'outgoing',
+      senderDeviceId: localDeviceId,
+      receiverDeviceId: recipient.id,
+      participants: [localDeviceId, recipient.id],
       status: 'queued',
-      peer: recipient,
+      startTime: serverTimestamp() as any,
     };
-    setTransfers(prev => [newTransfer, ...prev]);
+    
+    const transfersCollection = collection(firestore, "file_transfers");
+    await addDocumentNonBlocking(transfersCollection, newTransfer);
+
     setSendingToDevice(null);
   };
 
-  if (!isClient) {
-    return null;
+  const selfDevice = useMemo(() => devices?.find(d => d.id === localDeviceId), [devices, localDeviceId]);
+  const otherDevices = useMemo(() => devices?.filter(d => d.id !== localDeviceId && d.status === 'online') || [], [devices, localDeviceId]);
+  
+  const processedTransfers = useMemo(() => {
+    if (!transfers || !devices) return [];
+    return transfers.map(t => {
+      const isOutgoing = t.senderDeviceId === localDeviceId;
+      const peerId = isOutgoing ? t.receiverDeviceId : t.senderDeviceId;
+      const peerDevice = devices.find(d => d.id === peerId);
+      return {
+        ...t,
+        direction: isOutgoing ? 'outgoing' : 'incoming',
+        peer: peerDevice || { id: peerId, name: 'Unknown Device', type: 'smartphone', uid: '', status: 'offline' }
+      };
+    })
+    .sort((a,b) => (b.startTime?.seconds ?? 0) - (a.startTime?.seconds ?? 0));
+  }, [transfers, devices, localDeviceId]);
+
+  if (!isClient || devicesLoading || transfersLoading || isUserLoading) {
+    // You can add a more sophisticated loading skeleton here
+    return <div className="flex justify-center items-center min-h-screen">Loading...</div>;
   }
   
   return (
@@ -107,8 +141,8 @@ export default function Home() {
       <Header />
       <main className="flex-1 container mx-auto p-4 md:p-8">
         <div className="grid gap-8">
-          <DeviceList devices={devices} onSendFile={handleStartSendFile} />
-          <TransferList transfers={transfers} />
+          <DeviceList devices={devices || []} selfDeviceId={localDeviceId} onSendFile={handleStartSendFile} />
+          <TransferList transfers={processedTransfers} localDeviceId={localDeviceId!} />
         </div>
       </main>
       {sendingToDevice && (

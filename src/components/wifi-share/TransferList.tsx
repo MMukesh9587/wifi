@@ -5,6 +5,7 @@ import { ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Clock, File, XCircle } 
 
 type TransferListProps = {
   transfers: Transfer[];
+  localDeviceId: string;
 };
 
 const StatusIcon = ({ status }: { status: TransferStatus }) => {
@@ -33,11 +34,11 @@ const TransferCard = ({ transfer }: { transfer: Transfer }) => {
         )}
       </div>
       <div className="flex-grow overflow-hidden">
-        <p className="font-medium truncate">{transfer.fileName}</p>
+        <p className="font-medium truncate">{transfer.filename}</p>
         <div className="text-sm text-muted-foreground flex items-center gap-2">
           <span>{transfer.fileSize}</span>
           <span className="text-muted-foreground/50">&bull;</span>
-          <span>{isOutgoing ? `To ${transfer.peer.name}` : `From ${transfer.peer.name}`}</span>
+          <span>{isOutgoing ? `To ${transfer.peer?.name}` : `From ${transfer.peer?.name}`}</span>
         </div>
         {(transfer.status === 'transferring' || transfer.status === 'queued') && (
           <Progress value={transfer.progress} className="mt-2 h-2" />

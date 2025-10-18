@@ -1,74 +1,61 @@
+
 {
   "entities": {
-    "UserDevice": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "title": "UserDevice",
-      "type": "object",
-      "description": "Represents a user's device connected to the WiFi network.",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique identifier for the UserDevice entity."
-        },
-        "userId": {
-          "type": "string",
-          "description": "Reference to the User. (Relationship: User 1:N UserDevice)"
-        },
-        "deviceName": {
-          "type": "string",
-          "description": "The name of the device (e.g., John's iPhone)."
-        },
-        "ipAddress": {
-          "type": "string",
-          "description": "The IP address of the device on the network."
-        },
-        "isConnected": {
-          "type": "boolean",
-          "description": "Indicates whether the device is currently connected to the WiFi network."
-        },
-        "lastSeen": {
-          "type": "string",
-          "description": "Timestamp of the last time the device was seen on the network.",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "userId",
-        "deviceName",
-        "ipAddress",
-        "isConnected",
-        "lastSeen"
-      ]
-    },
     "User": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "title": "User",
       "type": "object",
       "description": "Represents a user of the file sharing application.",
       "properties": {
         "id": {
           "type": "string",
-          "description": "Unique identifier for the User entity."
-        },
-        "username": {
+          "description": "Unique identifier for the User entity (Firebase Auth UID)."
+        }
+      },
+      "required": ["id"]
+    },
+    "Device": {
+      "title": "Device",
+      "type": "object",
+      "description": "Represents a user's device connected to the WiFi network.",
+      "properties": {
+        "id": {
           "type": "string",
-          "description": "The username of the user."
+          "description": "Unique identifier for the Device entity."
         },
-        "email": {
+        "uid": {
           "type": "string",
-          "description": "The email address of the user.",
-          "format": "email"
+          "description": "Reference to the User (Firebase Auth UID)."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the device (e.g., John's iPhone)."
+        },
+        "type": {
+            "type": "string",
+            "enum": ["laptop", "smartphone"],
+            "description": "The type of the device."
+        },
+        "status": {
+            "type": "string",
+            "enum": ["online", "offline"],
+            "description": "The online status of the device."
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp of the last time the device was seen on the network."
         }
       },
       "required": [
         "id",
-        "username",
-        "email"
+        "uid",
+        "name",
+        "type",
+        "status",
+        "lastSeen"
       ]
     },
     "FileTransfer": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
       "title": "FileTransfer",
       "type": "object",
       "description": "Represents a file transfer between two devices.",
@@ -79,107 +66,84 @@
         },
         "senderDeviceId": {
           "type": "string",
-          "description": "Reference to the UserDevice that initiated the transfer. (Relationship: UserDevice 1:N FileTransfer as Sender)"
+          "description": "Reference to the Device that initiated the transfer."
         },
         "receiverDeviceId": {
           "type": "string",
-          "description": "Reference to the UserDevice that received the transfer. (Relationship: UserDevice 1:N FileTransfer as Receiver)"
+          "description": "Reference to the Device that received the transfer."
+        },
+        "participants": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "An array containing sender and receiver device IDs for querying."
         },
         "filename": {
           "type": "string",
           "description": "The name of the file being transferred."
         },
         "fileSize": {
-          "type": "number",
-          "description": "The size of the file in bytes."
-        },
-        "transferStatus": {
           "type": "string",
-          "description": "The current status of the file transfer (e.g., pending, in_progress, completed, failed)."
+          "description": "The size of the file."
+        },
+        "fileType": {
+          "type": "string",
+          "description": "The MIME type of the file."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "transferring", "completed", "failed"],
+          "description": "The current status of the file transfer."
+        },
+        "progress": {
+            "type": "number",
+            "description": "The transfer progress from 0 to 100."
         },
         "startTime": {
           "type": "string",
-          "description": "Timestamp indicating when the transfer started.",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "Timestamp indicating when the transfer started."
         },
         "endTime": {
           "type": "string",
-          "description": "Timestamp indicating when the transfer completed (or failed).",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "Timestamp indicating when the transfer completed (or failed)."
         }
       },
       "required": [
         "id",
         "senderDeviceId",
         "receiverDeviceId",
+        "participants",
         "filename",
         "fileSize",
-        "transferStatus",
+        "fileType",
+        "status",
+        "progress",
         "startTime"
       ]
     }
   },
   "auth": {
     "providers": [
-      "password",
       "anonymous"
     ]
   },
   "firestore": {
-    "structure": [
-      {
-        "path": "/users/{userId}",
-        "definition": {
-          "entityName": "User",
-          "schema": {
-            "$ref": "#/backend/entities/User"
-          },
-          "description": "Stores user information. The `userId` parameter is the Firebase Authentication UID.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The Firebase Authentication UID of the user."
-            }
-          ]
-        }
+    "collections": {
+      "/devices/{deviceId}": {
+        "schema": {
+          "$ref": "#/entities/Device"
+        },
+        "description": "Stores all discoverable devices. This allows any authenticated user to see other online devices."
       },
-      {
-        "path": "/users/{userId}/devices/{deviceId}",
-        "definition": {
-          "entityName": "UserDevice",
-          "schema": {
-            "$ref": "#/backend/entities/UserDevice"
-          },
-          "description": "Stores devices associated with a user. Enables path-based access control. The `userId` parameter is the Firebase Authentication UID.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The Firebase Authentication UID of the user."
-            },
-            {
-              "name": "deviceId",
-              "description": "The unique ID of the user's device."
-            }
-          ]
-        }
-      },
-      {
-        "path": "/file_transfers/{fileTransferId}",
-        "definition": {
-          "entityName": "FileTransfer",
-          "schema": {
-            "$ref": "#/backend/entities/FileTransfer"
-          },
-          "description": "Stores file transfer information, including sender and receiver device IDs.  Security rules will need to validate that the request.auth.uid has access to either senderDeviceId or receiverDeviceId via the /users/{userId}/devices/{deviceId} collections.",
-          "params": [
-            {
-              "name": "fileTransferId",
-              "description": "The unique ID of the file transfer."
-            }
-          ]
-        }
+      "/file_transfers/{fileTransferId}": {
+        "schema": {
+          "$ref": "#/entities/FileTransfer"
+        },
+        "description": "Stores all file transfers. Security rules will ensure a user can only see transfers where they are the sender or receiver."
       }
-    ],
-    "reasoning": "The Firestore data structure is designed to support the WiFi File Share application, focusing on user devices and file transfers. The structure emphasizes authorization independence and clear ownership. User devices are stored as subcollections of users, enabling secure and efficient access control based on user ID. File transfers are stored in collections, referencing sender and receiver devices to track file sharing activities. This design avoids hierarchical authorization dependencies and facilitates list operations with appropriate security rules.\n\n**Authorization Independence:** The `UserDevice` documents are stored as subcollections of the `/users/{userId}` collection, ensuring that access control is primarily based on the `userId` and making it easy to define security rules that authorize access based on `request.auth.uid == userId`.\n\n**QAPs Support:**\n*   Secure `list` operations are supported by storing `UserDevice` documents within user-specific subcollections, as well as the file transfers. Security rules can be applied to ensure only the authenticated user can list devices associated with their account and manage/view their file transfers.\n*   The segregation of data based on ownership (using `/users/{userId}`) simplifies security rules and ensures data privacy."
+    }
   }
 }

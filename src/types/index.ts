@@ -1,19 +1,29 @@
+import { FieldValue } from "firebase/firestore";
+
 export interface Device {
   id: string;
+  uid: string;
   name: string;
   type: 'laptop' | 'smartphone';
-  isSelf: boolean;
+  status: 'online' | 'offline';
+  lastSeen?: FieldValue;
 }
 
 export type TransferStatus = 'queued' | 'transferring' | 'completed' | 'failed';
 
 export interface Transfer {
   id: string;
-  fileName: string;
+  filename: string;
   fileSize: string;
   fileType: string;
   progress: number;
-  direction: 'outgoing' | 'incoming';
+  senderDeviceId: string;
+  receiverDeviceId: string;
+  participants: string[]; // [senderDeviceId, receiverDeviceId]
   status: TransferStatus;
-  peer: Device;
+  startTime: FieldValue;
+  endTime?: FieldValue;
+  // These fields are added on the client
+  direction?: 'outgoing' | 'incoming';
+  peer?: Device;
 }

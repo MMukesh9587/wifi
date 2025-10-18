@@ -5,6 +5,7 @@ import { Laptop, Smartphone, User, Send } from "lucide-react";
 
 type DeviceListProps = {
   devices: Device[];
+  selfDeviceId: string | null;
   onSendFile: (device: Device) => void;
 };
 
@@ -13,9 +14,9 @@ const DeviceIcon = ({ type }: { type: Device["type"] }) => {
   return <Smartphone className="h-6 w-6 text-muted-foreground" />;
 };
 
-export default function DeviceList({ devices, onSendFile }: DeviceListProps) {
-  const selfDevice = devices.find(d => d.isSelf);
-  const otherDevices = devices.filter(d => !d.isSelf);
+export default function DeviceList({ devices, selfDeviceId, onSendFile }: DeviceListProps) {
+  const selfDevice = devices.find(d => d.id === selfDeviceId);
+  const otherDevices = devices.filter(d => d.id !== selfDeviceId && d.status === 'online');
 
   return (
     <div className="space-y-6">
