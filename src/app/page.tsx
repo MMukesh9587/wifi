@@ -68,7 +68,7 @@ export default function Home() {
   useEffect(() => {
     if (user && localDeviceId && firestore) {
       const deviceRef = doc(firestore, "devices", localDeviceId);
-      const deviceData: Omit<Device, 'id' | 'uid'> = {
+      const deviceData: Omit<Device, 'id'> = {
         // A real app would get this from the user or device OS
         name: navigator.userAgent.includes("Mobi") ? "Mobile Device" : "Desktop PC",
         type: navigator.userAgent.includes("Mobi") ? 'smartphone' : 'laptop',
@@ -127,7 +127,7 @@ export default function Home() {
       return {
         ...t,
         direction: isOutgoing ? 'outgoing' : 'incoming',
-        peer: peerDevice || { id: peerId, name: 'Unknown Device', type: 'smartphone', uid: '', status: 'offline' }
+        peer: peerDevice || { id: peerId, name: 'Unknown Device', type: 'smartphone', status: 'offline' }
       };
     })
     .sort((a,b) => (b.startTime?.seconds ?? 0) - (a.startTime?.seconds ?? 0));
