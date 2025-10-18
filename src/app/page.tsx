@@ -6,11 +6,12 @@ import Header from "@/components/wifi-share/Header";
 import DeviceList from "@/components/wifi-share/DeviceList";
 import TransferList from "@/components/wifi-share/TransferList";
 import SendFileDialog from "@/components/wifi-share/SendFileDialog";
+import AddDeviceDialog from "@/components/wifi-share/AddDeviceDialog";
 import { useFirebase, useMemoFirebase } from "@/firebase";
 import { initiateAnonymousSignIn } from "@/firebase/non-blocking-login";
-import { setDocumentNonBlocking } from "@/firebase/non-blocking-updates";
+import { setDocumentNonBlocking, addDocumentNonBlocking } from "@/firebase/non-blocking-updates";
 import { useCollection } from "@/firebase/firestore/use-collection";
-import { collection, doc, serverTimestamp, where } from "firebase/firestore";
+import { collection, doc, serverTimestamp, query, where } from "firebase/firestore";
 
 function formatFileSize(bytes: number, decimalPoint?: number) {
   if (bytes === 0) return "0 Bytes";
@@ -25,6 +26,7 @@ function formatFileSize(bytes: number, decimalPoint?: number) {
 export default function Home() {
   const { auth, firestore, user, isUserLoading } = useFirebase();
   const [sendingToDevice, setSendingToDevice] = useState<Device | null>(null);
+  const [isAddDeviceOpen, setIsAddDeviceOpen] = useState(false);
   const [pairingCode, setPairingCode] = useState<string>('');
 
   // Sign in the user anonymously
@@ -63,7 +65,7 @@ export default function Home() {
 
   const transfersQuery = useMemoFirebase(() => {
     if (!firestore || !user) return null;
-    return collection(firestore, "file_transfers");
+    return query(collection(firestore, "file_transfers"), where("participants", "array-contains", user.uid));
   }, [firestore, user]);
   
   const { data: devices } = useCollection<Device>(devicesQuery);
@@ -74,7 +76,7 @@ export default function Home() {
   };
 
   const handleSendFile = async (file: File, recipient: Device) => {
-    if (!user) return;
+    if (!user || !firestore) return;
 
     const newTransfer: Omit<Transfer, 'id'> = {
       filename: file.name,
@@ -88,12 +90,17 @@ export default function Home() {
       startTime: new Date(),
     };
     
-    // In a real implementation this would upload the file
-    // and create the firestore document.
-    console.log("Sending file:", newTransfer);
+    addDocumentNonBlocking(collection(firestore, "file_transfers"), newTransfer);
 
     setSendingToDevice(null);
   };
+
+  const handleAddDevice = (code: string) => {
+    console.log("Attempting to pair with code:", code);
+    // Future implementation: Find device with this pairing code in Firestore
+    // and establish a WebRTC connection.
+    setIsAddDeviceOpen(false);
+  }
 
   const otherDevices = useMemoFirebase(() => devices?.filter(d => d.id !== user?.uid && d.status === 'online') || [], [devices, user]);
   
@@ -109,7 +116,7 @@ export default function Home() {
       <Header pairingCode={pairingCode} />
       <main className="flex-1 container mx-auto p-4 md:p-8">
         <div className="grid gap-8">
-          <DeviceList devices={devices || []} selfDeviceId={user.uid} onSendFile={handleStartSendFile} />
+          <DeviceList devices={devices || []} selfDeviceId={user.uid} onSendFile={handleStartSendFile} onAddDevice={() => setIsAddDeviceOpen(true)} />
           <TransferList sent={sentTransfers} received={receivedTransfers} />
         </div>
       </main>
@@ -118,6 +125,12 @@ export default function Home() {
           recipient={sendingToDevice}
           onSend={handleSendFile}
           onOpenChange={(open) => !open && setSendingToDevice(null)}
+        />
+      )}
+      {isAddDeviceOpen && (
+        <AddDeviceDialog 
+          onConnect={handleAddDevice}
+          onOpenChange={(open) => !open && setIsAddDeviceOpen(false)}
         />
       )}
     </div>

@@ -7,6 +7,7 @@ type DeviceListProps = {
   devices: Device[];
   selfDeviceId: string | null;
   onSendFile: (device: Device) => void;
+  onAddDevice: () => void;
 };
 
 const DeviceIcon = ({ type }: { type: Device["type"] }) => {
@@ -14,7 +15,7 @@ const DeviceIcon = ({ type }: { type: Device["type"] }) => {
   return <Smartphone className="h-6 w-6 text-muted-foreground" />;
 };
 
-export default function DeviceList({ devices, selfDeviceId, onSendFile }: DeviceListProps) {
+export default function DeviceList({ devices, selfDeviceId, onSendFile, onAddDevice }: DeviceListProps) {
   const selfDevice = devices.find(d => d.id === selfDeviceId);
   const otherDevices = devices.filter(d => d.id !== selfDeviceId && d.status === 'online');
 
@@ -53,7 +54,7 @@ export default function DeviceList({ devices, selfDeviceId, onSendFile }: Device
         ))}
          <Card className="border-dashed">
             <CardContent className="p-6 flex flex-col items-center justify-center h-full">
-                <Button variant="ghost" className="h-16 w-16 rounded-full p-0">
+                <Button variant="ghost" className="h-16 w-16 rounded-full p-0" onClick={onAddDevice}>
                     <Plus className="h-8 w-8 text-muted-foreground" />
                 </Button>
                 <p className="text-sm font-medium mt-2">Add Device</p>
