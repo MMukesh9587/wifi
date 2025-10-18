@@ -24,15 +24,19 @@ export default function Home() {
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [isClient, setIsClient] = useState(false);
   const [sendingToDevice, setSendingToDevice] = useState<Device | null>(null);
+  const [pairingCode, setPairingCode] = useState<string>('');
 
   useEffect(() => {
     setIsClient(true);
-    // In a real app, you'd get the local device ID from a backend or device API
     const newLocalDeviceId = `device-${Math.random().toString(36).substring(2, 9)}`;
     setLocalDeviceId(newLocalDeviceId);
     
-    // In a real app, you would discover devices here.
-    // For now, we are just adding the local device to the list.
+    // Generate a 4-digit pairing code
+    const code = Math.floor(1000 + Math.random() * 9000).toString();
+    setPairingCode(code);
+
+    // In a real implementation with a signaling server,
+    // you would register this device with its pairing code.
     const selfDevice: Device = { id: newLocalDeviceId, name: 'My Device', type: 'laptop', status: 'online' };
     setDevices([selfDevice]);
     
@@ -85,7 +89,7 @@ export default function Home() {
   
   return (
     <div className="flex flex-col min-h-screen bg-background">
-      <Header />
+      <Header pairingCode={pairingCode} />
       <main className="flex-1 container mx-auto p-4 md:p-8">
         <div className="grid gap-8">
           <DeviceList devices={devices} selfDeviceId={localDeviceId} onSendFile={handleStartSendFile} />
