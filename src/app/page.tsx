@@ -27,7 +27,7 @@ const mockTransfers: Omit<Transfer, 'direction' | 'peer'>[] = [
         receiverDeviceId: 'device-1',
         participants: ['device-2', 'device-1'],
         status: 'completed',
-        startTime: new Date(),
+        startTime: new Date(Date.now() - 10000),
     },
     {
         id: '2',
@@ -40,6 +40,18 @@ const mockTransfers: Omit<Transfer, 'direction' | 'peer'>[] = [
         participants: ['device-1', 'device-3'],
         status: 'transferring',
         startTime: new Date(),
+    },
+    {
+        id: '3',
+        filename: 'monthly_budget.xlsx',
+        fileSize: '256 KB',
+        fileType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        progress: 100,
+        senderDeviceId: 'device-3',
+        receiverDeviceId: 'device-1',
+        participants: ['device-3', 'device-1'],
+        status: 'completed',
+        startTime: new Date(Date.now() - 20000),
     },
 ];
 
@@ -55,14 +67,13 @@ function formatFileSize(bytes: number, decimalPoint?: number) {
 
 export default function Home() {
   const [localDeviceId, setLocalDeviceId] = useState<string>('device-1');
-  const [devices, setDevices] = useState<Device[]>([]);
+  const [devices, setDevices] = useState<Device[]>(mockDevices);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [isClient, setIsClient] = useState(false);
   const [sendingToDevice, setSendingToDevice] = useState<Device | null>(null);
 
   useEffect(() => {
     setIsClient(true);
-    setDevices(mockDevices);
     // Process mock transfers to add direction and peer info
     const processed = mockTransfers.map(t => {
       const isOutgoing = t.senderDeviceId === localDeviceId;
@@ -116,17 +127,20 @@ export default function Home() {
 
   const otherDevices = useMemo(() => devices?.filter(d => d.id !== localDeviceId && d.status === 'online') || [], [devices, localDeviceId]);
   
+  const sentTransfers = useMemo(() => transfers.filter(t => t.direction === 'outgoing'), [transfers]);
+  const receivedTransfers = useMemo(() => transfers.filter(t => t.direction === 'incoming'), [transfers]);
+
   if (!isClient) {
     return <div className="flex justify-center items-center min-h-screen">Loading...</div>;
   }
   
   return (
-    <div className="flex flex-col min-h-screen">
+    <div className="flex flex-col min-h-screen bg-background">
       <Header />
       <main className="flex-1 container mx-auto p-4 md:p-8">
         <div className="grid gap-8">
-          <DeviceList devices={otherDevices || []} selfDeviceId={localDeviceId} onSendFile={handleStartSendFile} />
-          <TransferList transfers={transfers} localDeviceId={localDeviceId!} />
+          <DeviceList devices={devices} selfDeviceId={localDeviceId} onSendFile={handleStartSendFile} />
+          <TransferList sent={sentTransfers} received={receivedTransfers} />
         </div>
       </main>
       {sendingToDevice && (
