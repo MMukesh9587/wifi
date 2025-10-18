@@ -21,16 +21,28 @@ export default function DeviceList({ devices, selfDeviceId, onSendFile }: Device
   return (
     <div>
       <h2 className="text-2xl font-bold tracking-tight mb-4">Nearby Devices</h2>
-      {devices.length > 0 ? (
+      {otherDevices.length > 0 || selfDevice ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {devices.map(device => (
-            <Card key={device.id} className={device.id === selfDeviceId ? "bg-primary/10 border-primary/20" : ""}>
+          {selfDevice && (
+             <Card key={selfDevice.id} className="bg-primary/10 border-primary/20">
+              <CardContent className="p-6 flex items-center justify-between">
+                <div className="flex items-center gap-4">
+                  <DeviceIcon type={selfDevice.type} />
+                  <div>
+                    <p className="font-medium">{selfDevice.name}</p>
+                    <p className="text-sm text-muted-foreground">This is you</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+          {otherDevices.map(device => (
+            <Card key={device.id}>
               <CardContent className="p-6 flex items-center justify-between">
                 <div className="flex items-center gap-4">
                   <DeviceIcon type={device.type} />
                   <div>
                     <p className="font-medium">{device.name}</p>
-                    {device.id === selfDeviceId && <p className="text-sm text-muted-foreground">This is you</p>}
                   </div>
                 </div>
                 {device.id !== selfDeviceId && (

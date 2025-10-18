@@ -8,53 +8,6 @@ import DeviceList from "@/components/wifi-share/DeviceList";
 import TransferList from "@/components/wifi-share/TransferList";
 import SendFileDialog from "@/components/wifi-share/SendFileDialog";
 
-// Mock Data
-const mockDevices: Device[] = [
-  { id: 'device-1', name: 'My Laptop', type: 'laptop', status: 'online' },
-  { id: 'device-2', name: 'Living Room TV', type: 'laptop', status: 'online' },
-  { id: 'device-3', name: 'Jane\'s Phone', type: 'smartphone', status: 'online' },
-  { id: 'device-4', name: 'Office Desktop', type: 'laptop', status: 'offline' },
-];
-
-const mockTransfers: Omit<Transfer, 'direction' | 'peer'>[] = [
-    {
-        id: '1',
-        filename: 'vacation-photo.jpg',
-        fileSize: '4.2 MB',
-        fileType: 'image/jpeg',
-        progress: 100,
-        senderDeviceId: 'device-2',
-        receiverDeviceId: 'device-1',
-        participants: ['device-2', 'device-1'],
-        status: 'completed',
-        startTime: new Date(Date.now() - 10000),
-    },
-    {
-        id: '2',
-        filename: 'project-report.pdf',
-        fileSize: '1.8 MB',
-        fileType: 'application/pdf',
-        progress: 75,
-        senderDeviceId: 'device-1',
-        receiverDeviceId: 'device-3',
-        participants: ['device-1', 'device-3'],
-        status: 'transferring',
-        startTime: new Date(),
-    },
-    {
-        id: '3',
-        filename: 'monthly_budget.xlsx',
-        fileSize: '256 KB',
-        fileType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        progress: 100,
-        senderDeviceId: 'device-3',
-        receiverDeviceId: 'device-1',
-        participants: ['device-3', 'device-1'],
-        status: 'completed',
-        startTime: new Date(Date.now() - 20000),
-    },
-];
-
 function formatFileSize(bytes: number, decimalPoint?: number) {
   if (bytes === 0) return "0 Bytes";
   const k = 1000;
@@ -66,28 +19,24 @@ function formatFileSize(bytes: number, decimalPoint?: number) {
 
 
 export default function Home() {
-  const [localDeviceId, setLocalDeviceId] = useState<string>('device-1');
-  const [devices, setDevices] = useState<Device[]>(mockDevices);
+  const [localDeviceId, setLocalDeviceId] = useState<string | null>(null);
+  const [devices, setDevices] = useState<Device[]>([]);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [isClient, setIsClient] = useState(false);
   const [sendingToDevice, setSendingToDevice] = useState<Device | null>(null);
 
   useEffect(() => {
     setIsClient(true);
-    // Process mock transfers to add direction and peer info
-    const processed = mockTransfers.map(t => {
-      const isOutgoing = t.senderDeviceId === localDeviceId;
-      const peerId = isOutgoing ? t.receiverDeviceId : t.senderDeviceId;
-      const peerDevice = mockDevices.find(d => d.id === peerId);
-      return {
-        ...t,
-        direction: isOutgoing ? 'outgoing' : 'incoming',
-        peer: peerDevice || { id: peerId, name: 'Unknown Device', type: 'smartphone', status: 'offline' }
-      };
-    })
-    .sort((a,b) => b.startTime.getTime() - a.startTime.getTime());
-    setTransfers(processed as Transfer[]);
-  }, [localDeviceId]);
+    // In a real app, you'd get the local device ID from a backend or device API
+    const newLocalDeviceId = `device-${Math.random().toString(36).substring(2, 9)}`;
+    setLocalDeviceId(newLocalDeviceId);
+    
+    // In a real app, you would discover devices here.
+    // For now, we are just adding the local device to the list.
+    const selfDevice: Device = { id: newLocalDeviceId, name: 'My Device', type: 'laptop', status: 'online' };
+    setDevices([selfDevice]);
+    
+  }, []);
   
   const handleStartSendFile = (device: Device) => {
     setSendingToDevice(device);
