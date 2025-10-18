@@ -1,93 +1,71 @@
-/**
- * @fileoverview Firestore Security Rules for the file sharing application.
- *
- * Core Philosophy:
- * This ruleset prioritizes ease of file sharing without requiring user login, leveraging anonymous authentication. It ensures devices can be discovered and file transfers can be initiated between them, all while maintaining a basic level of authorization to prevent abuse.
- *
- * Data Structure:
- * - /devices/{deviceId}: Stores device information, allowing discovery by any authenticated user.
- * - /file_transfers/{fileTransferId}: Stores file transfer metadata, restricted to participating devices.
- *
- * Key Security Decisions:
- * - Allows anonymous authentication.
- * - Devices are publicly discoverable to facilitate file sharing.
- * - File transfers are secured to only allow access to participating devices, using the `participants` array.
- *
- * Denormalization for Authorization:
- * - The `FileTransfer` entity contains a `participants` array with the `senderDeviceId` and `receiverDeviceId` to efficiently control read access to file transfer documents without additional `get()` calls.
- */
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
     /**
-     * @description Allows any authenticated user to read device information for discovery. Only the device owner can create, update, or delete device information.
-     * @path /devices/{deviceId}
-     * @allow (get, list): Any authenticated user can read device information.
-     * @allow (create): Only the device owner can create a device document. The `uid` field must match the authenticated user's UID.
-     * @allow (update, delete): Only the device owner can update or delete a device document.
-     * @deny (create): A user attempts to create a device with a `uid` that does not match their own.
-     * @principle Allows public read access for device discovery. Enforces ownership for writes. Validates relational integrity between the device's UID and the authenticated user.
+     * @description Enforces user-ownership for user profiles.
+     * @path /users/{userId}
+     * @allow (create) - Authenticated user creates their own profile with matching UID.
+     * @allow (get, update, delete) - Authenticated user accesses their own profile.
+     * @deny (create) - Authenticated user attempts to create a profile with a mismatched UID.
+     * @deny (get, update, delete) - Authenticated user attempts to access another user's profile.
+     * @principle Enforces document ownership for writes.
      */
-    match /devices/{deviceId} {
-      // Helpers
+    match /users/{userId} {
       function isSignedIn() {
         return request.auth != null;
       }
 
       function isOwner(userId) {
-        return isSignedIn() && request.auth.uid == userId;
+        return request.auth.uid == userId;
       }
 
-      function isExistingOwner(userId) {
-        return isOwner(userId) && resource != null;
-      }
-      
-      // Read rules
-      allow get, list: if isSignedIn();
+      // Allow the user to create their own profile if the userId matches their auth.uid
+      allow create: if isSignedIn() && isOwner(userId) && request.auth.uid == request.resource.data.uid;
 
-      // Write rules
-      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
-      allow update: if isExistingOwner(resource.data.uid);
-      allow delete: if isExistingOwner(resource.data.uid);
+      // Allow the user to read their own profile
+      allow get: if isSignedIn() && isOwner(userId);
+
+      // Allow the user to list nothing because the path is specific to one document.
+      allow list: if false;
+
+      // Allow the user to update their own profile
+      allow update: if isSignedIn() && isOwner(userId);
+
+      // Allow the user to delete their own profile
+      allow delete: if isSignedIn() && isOwner(userId);
     }
 
     /**
-     * @description Restricts access to file transfer documents to only the sender and receiver devices.
-     * @path /file_transfers/{fileTransferId}
-     * @allow (get, list): The requesting device is either the sender or receiver in the transfer.
-     * @allow (create): The request includes valid data and participants matches deviceIds.
-     * @allow (update, delete): Only devices that are part of the transfer can modify/delete transfer data.
-     * @deny (get, list): A user who is not a participant tries to access the file transfer.
-     * @deny (create): The senderDeviceId or receiverDeviceId in the request does not match the authenticated user's device ID.
-     * @principle Enforces shared access based on device participation in the file transfer.
+     * @description Manages file transfers, allowing access to both sender and receiver.
+     * @path /users/{userId}/fileTransfers/{fileTransferId}
+     * @allow (create) - Authenticated user creates a file transfer where they are the sender or receiver.
+     * @allow (get, list) - Authenticated user accesses file transfers where they are the sender or receiver.
+     * @allow (update, delete) - Authenticated user updates/deletes file transfers where they are the sender or receiver.
+     * @deny (create) - Authenticated user attempts to create a file transfer for another user.
+     * @deny (get, list, update, delete) - Authenticated user attempts to access another user's file transfers.
+     * @principle Grants shared access to file transfer records for involved parties.
      */
-    match /file_transfers/{fileTransferId} {
-      // Helpers
+    match /users/{userId}/fileTransfers/{fileTransferId} {
       function isSignedIn() {
         return request.auth != null;
       }
 
-      function isValidFileTransfer() {
-        return request.resource.data.keys().hasAll(['id', 'senderDeviceId', 'receiverDeviceId', 'participants', 'filename', 'fileSize', 'fileType', 'status', 'progress', 'startTime'])
-            && request.resource.data.id == request.resource.id;
+      function isSenderOrReceiver(userId) {
+        return isSignedIn() && (request.auth.uid == userId);
       }
 
-      function isParticipant() {
-          return isSignedIn() && (resource.data.participants.hasAny([request.auth.uid]));
-      }
+      // Allow create if the user is the sender or receiver
+      allow create: if isSignedIn() && (request.auth.uid == request.resource.data.senderId || request.auth.uid == request.resource.data.receiverId);
 
-      function isExistingParticipant() {
-          return isSignedIn() && (resource.data.participants.hasAny([request.auth.uid])) && resource != null;
-      }
-      
-      // Read rules
-      allow get, list: if isSignedIn() && isParticipant();
+      // Allow get and list if the user is the sender or receiver
+      allow get, list: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
 
-      // Write rules
-      allow create: if isSignedIn() && isValidFileTransfer() && request.resource.data.participants[0] == request.resource.data.senderDeviceId && request.resource.data.participants[1] == request.resource.data.receiverDeviceId;
-      allow update: if isExistingParticipant();
-      allow delete: if isExistingParticipant();
+      // Allow update if the user is the sender or receiver
+      allow update: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
+
+      // Allow delete if the user is the sender or receiver
+      allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
     }
   }
 }
