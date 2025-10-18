@@ -2,11 +2,11 @@ import { FieldValue } from "firebase/firestore";
 
 export interface Device {
   id: string;
-  uid: string;
   name: string;
   type: 'laptop' | 'smartphone';
   status: 'online' | 'offline';
   lastSeen?: FieldValue;
+  uid?: string; // Made optional as it's not strictly required for p2p
 }
 
 export type TransferStatus = 'queued' | 'transferring' | 'completed' | 'failed';

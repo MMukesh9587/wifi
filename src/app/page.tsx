@@ -5,7 +5,8 @@ import { useAuth, useCollection, useFirebase, useUser, useMemoFirebase } from "@
 import { collection, doc, serverTimestamp, setDoc, query, where, onSnapshot } from "firebase/firestore";
 import { signInAnonymously } from 'firebase/auth';
 
-import type { Device, Transfer } from "@/types";
+import type { Device } from "@/types";
+import { type Transfer } from "@/types";
 import Header from "@/components/wifi-share/Header";
 import DeviceList from "@/components/wifi-share/DeviceList";
 import TransferList from "@/components/wifi-share/TransferList";
@@ -28,7 +29,10 @@ export default function Home() {
   
   const [localDeviceId, setLocalDeviceId] = useState<string | null>(null);
   
-  const devicesQuery = useMemoFirebase(() => firestore ? query(collection(firestore, 'devices')) : null, [firestore]);
+  const devicesQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return query(collection(firestore, 'devices'));
+  }, [firestore, user]);
   const { data: devices, isLoading: devicesLoading } = useCollection<Device>(devicesQuery);
 
   const transfersQuery = useMemoFirebase(() => {
@@ -48,7 +52,7 @@ export default function Home() {
     const existingDeviceId = localStorage.getItem('deviceId');
     if (existingDeviceId) {
       setLocalDeviceId(existingDeviceId);
-    } else {
+    } else if (firestore) {
       const newDeviceId = doc(collection(firestore, 'devices')).id;
       localStorage.setItem('deviceId', newDeviceId);
       setLocalDeviceId(newDeviceId);
@@ -56,19 +60,18 @@ export default function Home() {
   }, [firestore]);
 
   useEffect(() => {
-    if (!user && !isUserLoading) {
+    if (!user && !isUserLoading && auth) {
       signInAnonymously(auth);
     }
   }, [user, isUserLoading, auth]);
 
   useEffect(() => {
-    if (user && localDeviceId) {
+    if (user && localDeviceId && firestore) {
       const deviceRef = doc(firestore, "devices", localDeviceId);
-      const deviceData: Partial<Device> = {
+      const deviceData: Omit<Device, 'id' | 'uid'> = {
         // A real app would get this from the user or device OS
         name: navigator.userAgent.includes("Mobi") ? "Mobile Device" : "Desktop PC",
         type: navigator.userAgent.includes("Mobi") ? 'smartphone' : 'laptop',
-        uid: user.uid,
         status: 'online',
         lastSeen: serverTimestamp() as any,
       };
@@ -93,7 +96,7 @@ export default function Home() {
   };
 
   const handleSendFile = async (file: File, recipient: Device) => {
-    if (!localDeviceId) return;
+    if (!localDeviceId || !firestore) return;
 
     const newTransfer: Omit<Transfer, 'id'> = {
       filename: file.name,
@@ -113,7 +116,6 @@ export default function Home() {
     setSendingToDevice(null);
   };
 
-  const selfDevice = useMemo(() => devices?.find(d => d.id === localDeviceId), [devices, localDeviceId]);
   const otherDevices = useMemo(() => devices?.filter(d => d.id !== localDeviceId && d.status === 'online') || [], [devices, localDeviceId]);
   
   const processedTransfers = useMemo(() => {
@@ -141,7 +143,7 @@ export default function Home() {
       <Header />
       <main className="flex-1 container mx-auto p-4 md:p-8">
         <div className="grid gap-8">
-          <DeviceList devices={devices || []} selfDeviceId={localDeviceId} onSendFile={handleStartSendFile} />
+          <DeviceList devices={otherDevices || []} selfDeviceId={localDeviceId} onSendFile={handleStartSendFile} />
           <TransferList transfers={processedTransfers} localDeviceId={localDeviceId!} />
         </div>
       </main>
